@@ -1,0 +1,112 @@
+#VRML_SIM R2025a utf8
+
+EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/objects/backgrounds/protos/TexturedBackground.proto"
+EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/objects/backgrounds/protos/TexturedBackgroundLight.proto"
+EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/objects/floors/protos/RectangleArena.proto"
+EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/robots/husarion/rosbot/protos/Rosbot.proto"
+
+WorldInfo {
+}
+Viewpoint {
+  orientation -0.36123334208775615 0.347066847611978 0.8654796796302002 1.7542447084138446
+  position 0.32137537365832436 -8.669215954616746 9.57588267901084
+}
+TexturedBackground {
+}
+TexturedBackgroundLight {
+}
+RectangleArena {
+  floorSize 10 10
+  floorTileSize 1 1
+  wallHeight 0.4
+}
+Solid {
+  translation 0.58 0.87 0.139405
+  rotation -0.4458417390555984 0.8916834781111991 0.07826696991320493 6.044295274086426e-17
+  children [
+    DEF box Shape {
+      appearance PBRAppearance {
+      }
+      geometry Box {
+        size 0.8 0.8 0.3
+      }
+    }
+  ]
+  boundingObject USE box
+  physics Physics {
+  }
+}
+Solid {
+  translation 4.09 1.94 0.139405
+  rotation -0.4458417390555984 0.8916834781111991 0.07826696991320493 6.044295274086426e-17
+  children [
+    DEF box Shape {
+      appearance PBRAppearance {
+      }
+      geometry Box {
+        size 1.7 0.2 0.3
+      }
+    }
+  ]
+  name "solid(4)"
+  boundingObject USE box
+  physics Physics {
+  }
+}
+Solid {
+  translation -3.17 3.13 0.139405
+  rotation -0.4458417390555984 0.8916834781111991 0.07826696991320493 6.044295274086426e-17
+  children [
+    DEF box Shape {
+      appearance PBRAppearance {
+      }
+      geometry Box {
+        size 0.3 0.3 0.3
+      }
+    }
+  ]
+  name "solid(1)"
+  boundingObject USE box
+  physics Physics {
+  }
+}
+Solid {
+  translation -2.35 -1.45 0.139405
+  rotation -0.4458417390555984 0.8916834781111991 0.07826696991320493 6.044295274086426e-17
+  children [
+    DEF box Shape {
+      appearance PBRAppearance {
+      }
+      geometry Box {
+        size 0.5 0.5 0.3
+      }
+    }
+  ]
+  name "solid(2)"
+  boundingObject USE box
+  physics Physics {
+  }
+}
+Solid {
+  translation 0.76 -2.39 0.24
+  children [
+    DEF cylinder Shape {
+      appearance PBRAppearance {
+        baseColor 1 0 0
+      }
+      geometry Cylinder {
+        height 0.4
+        radius 0.4
+      }
+    }
+  ]
+  name "solid(3)"
+  boundingObject USE cylinder
+  physics Physics {
+  }
+}
+Rosbot {
+  translation -1.191190375504636e-12 -9.674709947917525e-13 -0.0005637710746483338
+  rotation 0.0033328551989464023 0.9999944460226863 -5.869261205887803e-08 3.17823313999635e-05
+  controller "easy_slam_rosbot"
+}
