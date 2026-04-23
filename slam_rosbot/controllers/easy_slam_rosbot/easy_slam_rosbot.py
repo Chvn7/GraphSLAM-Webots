@@ -1,216 +1,157 @@
-from controller import Robot
 import math
-import numpy as np
 import matplotlib.pyplot as plt
+from controller import Robot
 
-TIME_STEP = 32
-MAX_SPEED = 6.0 
-WHEEL_RADIUS = 0.0425
-HALF_BASELINE = 0.095
-
-YAW_CORRECTION = 1.45 
-EFFECTIVE_TRACK_WIDTH = (2.0 * HALF_BASELINE) * YAW_CORRECTION
-
-MAP_SIZE = 10.0 
-MAP_RES = 0.1 
-GRID_WIDTH = int(MAP_SIZE / MAP_RES)
-
-STATE_START_PAUSE = 0
-STATE_DRIVING = 1
-STATE_TURNING = 2
-STATE_POST_TURN_PAUSE = 3
-
-robot = Robot()
-
-motor_names = ['fl_wheel_joint', 'fr_wheel_joint', 'rl_wheel_joint', 'rr_wheel_joint']
-sensor_names = ['front left wheel motor sensor', 'front right wheel motor sensor',
-                'rear left wheel motor sensor', 'rear right wheel motor sensor']
-lidar_name = 'laser'
-
-motors = []
-for name in motor_names:
-    motor = robot.getDevice(name)
-    motor.setPosition(float('inf')) 
-    motor.setVelocity(0.0)
-    motors.append(motor)
-
-sensors = []
-for name in sensor_names:
-    sensor = robot.getDevice(name)
-    sensor.enable(TIME_STEP)
-    sensors.append(sensor)
-
-lidar = robot.getDevice(lidar_name) 
-lidar.enable(TIME_STEP)
-lidar.enablePointCloud()
-
-pose_x, pose_y, pose_theta = 0.0, 0.0, 0.0
-last_ps_values = [0.0, 0.0, 0.0, 0.0]
-step_counter = 0
-
-robot_state = STATE_START_PAUSE
-pause_timer = 80  
-
-occupancy_grid = np.zeros((GRID_WIDTH, GRID_WIDTH), dtype=float)
-
-def world_to_grid(x, y):
-    gx = int((x + MAP_SIZE / 2.0) / MAP_RES)
-    gy = int((y + MAP_SIZE / 2.0) / MAP_RES)
-    gx = max(0, min(GRID_WIDTH - 1, gx))
-    gy = max(0, min(GRID_WIDTH - 1, gy))
-    return gx, gy
-
-def bresenham(x0, y0, x1, y1):
-    dx = abs(x1 - x0)
-    dy = abs(y1 - y0)
-    sx = 1 if x0 < x1 else -1
-    sy = 1 if y0 < y1 else -1
-    err = dx - dy
-
-    while True:
-        yield x0, y0
-        if x0 == x1 and y0 == y1:
-            break
-        e2 = 2 * err
-        if e2 > -dy:
-            err -= dy
-            x0 += sx
-        if e2 < dx:
-            err += dx
-            y0 += sy
-
-plt.ion()
-fig, ax = plt.subplots(figsize=(8, 8)) 
-grid_img = ax.imshow(np.full((GRID_WIDTH, GRID_WIDTH), 0.5), cmap='gray', 
-                     vmin=0.0, vmax=1.0, origin='lower', extent=[-5, 5, -5, 5])
-robot_marker, = ax.plot(pose_x, pose_y, 'ro', markersize=6, label="ROSbot")
-
-ax.set_xlim(-5.5, 5.5)
-ax.set_ylim(-5.5, 5.5)
-ax.grid(True, color='cyan', linestyle='-', linewidth=0.2) 
-plt.title("cccupancy grid SLAM")
-plt.xlabel("X (meters)")
-plt.ylabel("Y (meters)")
-plt.legend(loc="upper right")
-
-robot.step(TIME_STEP)
-last_ps_values = [s.getValue() for s in sensors]
-
-while robot.step(TIME_STEP) != -1:
-    
-    # localization (odometry)
-    current_ps_values = [s.getValue() for s in sensors]
-    
-    diff_fl = current_ps_values[0] - last_ps_values[0]
-    diff_fr = current_ps_values[1] - last_ps_values[1]
-    diff_rl = current_ps_values[2] - last_ps_values[2]
-    diff_rr = current_ps_values[3] - last_ps_values[3]
-    last_ps_values = current_ps_values
-    
-    dist_l = ((diff_fl + diff_rl) / 2.0) * WHEEL_RADIUS
-    dist_r = ((diff_fr + diff_rr) / 2.0) * WHEEL_RADIUS
-    
-    delta_d = (dist_l + dist_r) / 2.0
-    delta_theta = (dist_r - dist_l) / EFFECTIVE_TRACK_WIDTH
-    
-    pose_x += delta_d * math.cos(pose_theta + delta_theta / 2.0)
-    pose_y += delta_d * math.sin(pose_theta + delta_theta / 2.0)
-    pose_theta += delta_theta
-    pose_theta = (pose_theta + math.pi) % (2 * math.pi) - math.pi
-    
-    # lidar detection
-    range_image = lidar.getRangeImage()
-    fov = lidar.getFov()
-    res = lidar.getHorizontalResolution()
-    
-    vision_window = int(res * (40.0 / 360.0)) 
-    mid_idx = int(res / 2)
-    start_idx = max(0, mid_idx - int(vision_window / 2))
-    end_idx = min(res, mid_idx + int(vision_window / 2))
-    
-    front_cone_distances = [r for r in range_image[start_idx:end_idx] if r != float('inf') and r > 0.05]
-    if len(front_cone_distances) > 0:
-        min_front_dist = min(front_cone_distances)
-    else:
-        min_front_dist = float('inf')
+class ROSbotGraphSLAM:
+    def __init__(self):
+        self.robot = Robot()
+        self.timestep = int(self.robot.getBasicTimeStep())
         
-    if robot_state == STATE_START_PAUSE:
-        pause_timer -= 1
-        if pause_timer <= 0:
-            robot_state = STATE_DRIVING
+   
+        self.lidar = self.robot.getDevice("laser")
+        if not self.lidar:
+            self.lidar = self.robot.getDevice("rplidar")
+        if self.lidar:
+            self.lidar.enable(self.timestep)
+            self.lidar_fov = self.lidar.getFov()
+            self.lidar_max_range = self.lidar.getMaxRange()
 
-    elif robot_state == STATE_DRIVING:
-        if min_front_dist < 0.7:
-            robot_state = STATE_TURNING
+        motor_names = ['fl_wheel_joint', 'fr_wheel_joint', 'rl_wheel_joint', 'rr_wheel_joint']
+        sensor_names = ['front left wheel motor sensor', 'front right wheel motor sensor',
+                        'rear left wheel motor sensor', 'rear right wheel motor sensor']
+        
+        self.motors = [self.robot.getDevice(name) for name in motor_names]
+        self.sensors = [self.robot.getDevice(name) for name in sensor_names]
+        
+        for m in self.motors:
+            m.setPosition(float('inf'))
+            m.setVelocity(0.0)
+        for s in self.sensors:
+            s.enable(self.timestep)
 
-    elif robot_state == STATE_TURNING:
-        if min_front_dist > 1.2:
-            robot_state = STATE_POST_TURN_PAUSE
-            pause_timer = 45 
+       
+        self.wheel_radius, self.wheel_base = 0.0425, 0.192
+        self.prev_sensor_vals = [0.0] * 4
+        self.acc_dist = 0.0
+        self.acc_turn = 0.0
+        
+   
+        self.nodes = [[0.0, 0.0, 0.0]] 
+        self.edges = []               
+        self.latest_ranges = []
 
-    elif robot_state == STATE_POST_TURN_PAUSE:
-        pause_timer -= 1
-        if pause_timer <= 0:
-            robot_state = STATE_DRIVING
-    
-    if robot_state != STATE_TURNING and step_counter % 5 == 0:
-        
-        is_paused = (robot_state == STATE_START_PAUSE or robot_state == STATE_POST_TURN_PAUSE)
-        hit_score = 4.0 if is_paused else 2.0
-        miss_score = 2.0 if is_paused else 1.0
+        self.loop_threshold = 0.4 
+        self.min_node_gap = 35
 
-        robot_gx, robot_gy = world_to_grid(pose_x, pose_y)
-        for i in range(0, len(range_image), 4): 
-            r = range_image[i]
-            if r != float('inf') and 0.1 < r < lidar.getMaxRange():
-                
-                alpha = -(i - res / 2.0) * (fov / res) 
-                global_angle = pose_theta + alpha
-                
-                obs_x = pose_x + r * math.cos(global_angle)
-                obs_y = pose_y + r * math.sin(global_angle)
-                obs_gx, obs_gy = world_to_grid(obs_x, obs_y)
-                
-                cells = list(bresenham(robot_gx, robot_gy, obs_gx, obs_gy))
-                
-                for cx, cy in cells[:-1]:
-                    occupancy_grid[cy, cx] -= miss_score
-                    
-                occupancy_grid[obs_gy, obs_gx] += hit_score 
+    def calculate_odometry(self):
+        curr = [s.getValue() for s in self.sensors]
+        d_l = ((curr[0]-self.prev_sensor_vals[0]) + (curr[2]-self.prev_sensor_vals[2]))/2 * self.wheel_radius
+        d_r = ((curr[1]-self.prev_sensor_vals[1]) + (curr[3]-self.prev_sensor_vals[3]))/2 * self.wheel_radius
+        self.prev_sensor_vals = curr
+        return (d_l + d_r)/2.0, (d_r - d_l)/self.wheel_base
+
+    def save_graph_image(self):
+     
+        plt.figure(figsize=(12, 12))
         
-        np.clip(occupancy_grid, -10.0, 10.0, out=occupancy_grid)
-                
-    if step_counter % 20 == 0:
-        vis_grid = np.full((GRID_WIDTH, GRID_WIDTH), 0.5) 
-        vis_grid[occupancy_grid < -2] = 1.0 
-        vis_grid[occupancy_grid > 2] = 0.0  
-        
-        grid_img.set_data(vis_grid)
-        robot_marker.set_data([pose_x], [pose_y])
-        
-        if robot_state == STATE_TURNING:
-            robot_marker.set_color('yellow') 
-        elif robot_state == STATE_DRIVING:
-            robot_marker.set_color('red')    
-        else:
-            robot_marker.set_color('green')  
+       
+        if self.latest_ranges:
+            angle_step = self.lidar_fov / len(self.latest_ranges)
+            last_node = self.nodes[-1]
             
-        plt.pause(0.001)
+            laser_x, laser_y = [], []
+            for i, dist in enumerate(self.latest_ranges):
+                if 0.1 < dist < self.lidar_max_range: 
+                   
+                    angle = (i * angle_step) - (self.lidar_fov / 2) + last_node[2]
+                    laser_x.append(last_node[0] + dist * math.cos(angle))
+                    laser_y.append(last_node[1] + dist * math.sin(angle))
+            
+            plt.scatter(laser_x, laser_y, color='gray', s=2, alpha=0.3, label='Lidar Map')
 
-    # turn/move/stop robot
-    if robot_state == STATE_TURNING:
-        left_speed = -MAX_SPEED * 0.5
-        right_speed = MAX_SPEED * 0.5
-    elif robot_state == STATE_DRIVING:
-        left_speed = MAX_SPEED * 0.7
-        right_speed = MAX_SPEED * 0.7
-    else: 
-        left_speed = 0.0
-        right_speed = 0.0
+        xs = [n[0] for n in self.nodes]
+        ys = [n[1] for n in self.nodes]
+        
+     
+        plt.plot(xs, ys, color='black', linewidth=1, alpha=0.2)
+        for e in self.edges:
+            if e.get('type') == 'LOOP':
+                p1, p2 = self.nodes[e['from']], self.nodes[e['to']]
+                plt.plot([p1[0], p2[0]], [p1[1], p2[1]], color='red', linewidth=0.8, alpha=0.4)
+        
+        plt.scatter(xs, ys, color='blue', s=6, label='Robot Poses')
+        plt.scatter(xs[-1], ys[-1], color='green', s=120, marker='*', label='Current Robot')
 
-    motors[0].setVelocity(left_speed)  
-    motors[2].setVelocity(left_speed)  
-    motors[1].setVelocity(right_speed) 
-    motors[3].setVelocity(right_speed) 
-    
-    step_counter += 1
+        plt.title(f"Optimized SLAM & Laser Map (Nodes: {len(self.nodes)})")
+        plt.xlabel("X Position (meters)"); plt.ylabel("Y Position (meters)")
+        plt.axis('equal'); plt.grid(True, linestyle='--', alpha=0.4)
+        plt.legend(loc='upper right')
+        
+        plt.savefig("slam_graph_output.png")
+        plt.close()
+        print(f"Map updated: Showing entire room at {len(self.nodes)} nodes.")
+
+    def find_loop_closure(self):
+        curr = self.nodes[-1]
+        found = False
+        for i in range(len(self.nodes) - self.min_node_gap):
+            past = self.nodes[i]
+            dist = math.sqrt((curr[0]-past[0])**2 + (curr[1]-past[1])**2)
+            if dist < self.loop_threshold:
+                self.edges.append({'from': len(self.nodes)-1, 'to': i, 'type': 'LOOP'})
+                found = True
+        return found
+
+    def optimize_graph(self, iterations=50):
+        if not self.edges: return
+        for _ in range(iterations):
+            for edge in self.edges:
+                i, j = edge['from'], edge['to']
+                if j == 0: continue 
+                xi, yi = self.nodes[i][0], self.nodes[i][1]
+                xj, yj = self.nodes[j][0], self.nodes[j][1]
+                
+                if edge.get('type') == 'LOOP':
+                    target_x, target_y = xi, yi
+                    weight = 0.4
+                else:
+                    dx, _, _ = edge.get('transform', (0,0,0))
+                    target_x = xi + dx * math.cos(self.nodes[i][2])
+                    target_y = yi + dx * math.sin(self.nodes[i][2])
+                    weight = 0.2 
+
+                self.nodes[j][0] += (target_x - xj) * weight
+                self.nodes[j][1] += (target_y - yj) * weight
+
+    def run(self):
+        print("Starting SLAM. Lidar Mapping active.")
+        while self.robot.step(self.timestep) != -1:
+            # 1. Obstacle Avoidance
+            self.latest_ranges = self.lidar.getRangeImage()
+            mid = len(self.latest_ranges) // 2
+            if min(self.latest_ranges[mid-30 : mid+30]) < 0.45:
+                l_v, r_v = -1.1, 1.1 
+            else:
+                l_v, r_v = 1.3, 1.3  
+            
+            for i, v in enumerate([l_v, r_v, l_v, r_v]):
+                self.motors[i].setVelocity(v)
+
+            dx, d_th = self.calculate_odometry()
+            self.acc_dist += abs(dx)
+            self.acc_turn += abs(d_th)
+            
+            if self.acc_dist > 0.02 or self.acc_turn > 0.02:
+                last = self.nodes[-1]
+                self.nodes.append([last[0] + dx*math.cos(last[2]), last[1] + dx*math.sin(last[2]), last[2] + d_th])
+                self.edges.append({'from': len(self.nodes)-2, 'to': len(self.nodes)-1, 'transform': (dx, 0, d_th), 'type': 'ODOM'})
+                self.acc_dist = 0.0; self.acc_turn = 0.0
+                
+                if len(self.nodes) % 15 == 0:
+                    if self.find_loop_closure():
+                        self.optimize_graph()
+                    self.save_graph_image()
+
+if __name__ == "__main__":
+    controller = ROSbotGraphSLAM()
+    controller.run()
